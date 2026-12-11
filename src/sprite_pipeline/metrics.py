@@ -6,23 +6,27 @@ top-left corner colour by more than CORNER_DIFF (40) in any channel; `measure`
 reports that bbox as `body_h`, `floor_y` (the bottom row — the feet line) and
 `centre_x` (the bbox's horizontal centre). Under the drive camera the body
 keeps its pixel size at larger canvases and the floor line shifts by
-`(canvas - 704) // 2`, so `floor_for_canvas` converts a 704-res floor to
-another drive canvas.
+`(canvas - reference_res) // 2`, so `floor_for_canvas` converts a
+reference-resolution floor to another drive canvas; the reference resolution
+is the project's `drive.resolution` (sprite-pipeline-66), whose `project.py`
+default is the value the packaged profiles are measured at.
 
 `check_standing` (FR 6) is the standing-figure rule: the bbox height is at
-least MIN_HEIGHT_FRACTION (20%) of the image height, at least the bbox width,
-and the bbox bottom lies in the lower LOWER_BAND_FRACTION (20%) of the image;
+least `min_height_fraction` of the image height, at least the bbox width,
+and the bbox bottom lies in the lower `lower_band_fraction` of the image;
 otherwise it raises FigureError naming the file and the failed rule (`too
-wide`, `too small` or `feet not at the bottom`). A standing figure yields None.
+wide`, `too small` or `feet not at the bottom`). A standing figure yields
+None. The two fractions default to `project.METRICS_DEFAULTS` and arrive
+from the project's `metrics:` block at the call sites (sprite-pipeline-66).
 
 Profiles are packaged data (`data/mannequin_profiles.json`, keyed by the
 sha256 of the source GLB bytes). An entry holds `glb_name`, `resolution`
-(704) and `dirs`: `body_h` and `floor_y` per isometric direction s, se, e,
-ne, n (amendment 10), read as `profile["dirs"][d]["body_h"]`; the project
-load gate (FR 4) rejects an entry lacking a generated direction. A user file
-with the same schema, merged last per hash, lives in the host home
-(`config.home() / "mannequin_profiles.json"`) and its path is injectable for
-tests. An absent or invalid user file changes nothing.
+(the reference resolution) and `dirs`: `body_h` and `floor_y` per isometric
+direction s, se, e, ne, n (amendment 10), read as `profile["dirs"][d]["body_h"]`;
+the project load gate (FR 4) rejects an entry lacking a generated direction.
+A user file with the same schema, merged last per hash, lives in the host
+home (`config.home() / "mannequin_profiles.json"`) and its path is injectable
+for tests. An absent or invalid user file changes nothing.
 """
 import hashlib
 import json
@@ -33,16 +37,22 @@ from PIL import Image
 
 from sprite_pipeline import config
 
-# the drive camera's resolution: fixtures and profiles are measured at 704
-# (spec FR 14); the body keeps its pixel size at larger canvases
-DRIVE_RES = 704
 # FR 6: pixels differing from the corner colour by more than this in any
 # channel belong to the figure
 CORNER_DIFF = 40
-# FR 6 standing rule: the minimum body-height fraction of the image and the
-# lower band the feet line must sit in
+# sprite-pipeline-66: the standing rule's fractions and the drive reference
+# resolution default to the project defaults (the same values live in
+# project.METRICS_DEFAULTS / project.DRIVE_DEFAULTS); metrics imports no
+# sibling module, so the literal defaults live here — the callers pass the
+# loaded project's `metrics:` values.
 MIN_HEIGHT_FRACTION = 0.20
 LOWER_BAND_FRACTION = 0.20
+# the resolution the packaged profile data is measured at (FR 14): the
+# default `reference_res` of `floor_for_canvas`. The drive camera's own
+# resolution is the project key `drive.resolution` (project.DRIVE_DEFAULTS,
+# whose default is the same number); sprite-pipeline-66 threads it through
+# the callers, while this stays the constant that describes the data file.
+PROFILE_REF_RES = 704
 
 PACKAGED_PROFILES = Path(__file__).resolve().parent / "data" / "mannequin_profiles.json"
 USER_PROFILE_NAME = "mannequin_profiles.json"
@@ -67,14 +77,17 @@ def _figure_bbox(arr, corner):
     return int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())
 
 
-def measure(path):
+def measure(path, min_height_fraction=MIN_HEIGHT_FRACTION,
+            lower_band_fraction=LOWER_BAND_FRACTION):
     """Measure the figure of a still on a flat background (FR 6, FR 14).
 
     The figure is the bounding box of the pixels that differ from the top-left
     corner colour by more than CORNER_DIFF in any channel. Returns `body_h`
     (the bbox height in pixels), `floor_y` (the bbox's bottom row — the feet
     line) and `centre_x` (the bbox's horizontal centre). Raises FigureError
-    when no pixel differs from the corner (nothing to measure).
+    when no pixel differs from the corner (nothing to measure). The standing
+    fractions exist for the standing-rule callers (sprite-pipeline-66);
+    measurement itself applies none.
     """
     im = Image.open(path).convert("RGB")
     arr = numpy.asarray(im, dtype=numpy.int16)
@@ -90,14 +103,17 @@ def measure(path):
     }
 
 
-def check_standing(path):
+def check_standing(path, min_height_fraction=MIN_HEIGHT_FRACTION,
+                   lower_band_fraction=LOWER_BAND_FRACTION):
     """The standing-figure rule (FR 6) for one still.
 
     Returns None when the figure stands — bbox height at least
-    MIN_HEIGHT_FRACTION of the image height, bbox height at least the bbox
-    width, bbox bottom in the lower LOWER_BAND_FRACTION of the image.
+    `min_height_fraction` of the image height, bbox height at least the bbox
+    width, bbox bottom in the lower `lower_band_fraction` of the image.
     Otherwise raises FigureError naming the file and the failed rule
-    (`too small`, `too wide` or `feet not at the bottom`).
+    (`too small`, `too wide` or `feet not at the bottom`). The fractions
+    default to `project.METRICS_DEFAULTS`; the callers pass the loaded
+    project's `metrics:` values (sprite-pipeline-66).
     """
     im = Image.open(path).convert("RGB")
     arr = numpy.asarray(im, dtype=numpy.int16)
@@ -108,20 +124,22 @@ def check_standing(path):
     min_x, min_y, max_x, max_y = box
     height = max_y - min_y + 1
     width = max_x - min_x + 1
-    if height < MIN_HEIGHT_FRACTION * h:
+    if height < min_height_fraction * h:
         raise FigureError(str(path), "too small")
     if height < width:
         raise FigureError(str(path), "too wide")
-    if max_y < h * (1 - LOWER_BAND_FRACTION):
+    if max_y < h * (1 - lower_band_fraction):
         raise FigureError(str(path), "feet not at the bottom")
     return None
 
 
-def floor_for_canvas(floor_y, canvas):
-    """The drive-rule floor line at `canvas` for a 704-res `floor_y` (FR 14):
-    the body keeps its pixel size and the floor line shifts by
-    `(canvas - 704) // 2`."""
-    return floor_y + (canvas - DRIVE_RES) // 2
+def floor_for_canvas(floor_y, canvas, reference_res=PROFILE_REF_RES):
+    """The drive-rule floor line at `canvas` for a profile-resolution
+    `floor_y` (FR 14): the body keeps its pixel size and the floor line
+    shifts by `(canvas - reference_res) // 2`. The default is the resolution
+    the packaged profiles are measured at (`PROFILE_REF_RES`); callers pass
+    the project's `drive.resolution` (sprite-pipeline-66) when it differs."""
+    return floor_y + (canvas - int(reference_res)) // 2
 
 
 def glb_sha256(path):

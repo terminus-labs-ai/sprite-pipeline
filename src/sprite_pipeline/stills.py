@@ -40,10 +40,14 @@ from pathlib import Path
 import numpy
 
 from sprite_pipeline import metrics
+from sprite_pipeline.project import DRIVE_DEFAULTS
 
 STILL_SIZE = (832, 1024)
-# the drive camera's canvas and the edit canvas it is composited onto (FR 6)
-DRIVE_RES = 704
+# the drive camera's canvas and the edit canvas it is composited onto (FR 6).
+# sprite-pipeline-66: the drive resolution is the project key
+# `drive.resolution`; this re-export keeps `stills.DRIVE_RES` the one
+# documented default, sourced from project.py, never a second literal.
+DRIVE_RES = DRIVE_DEFAULTS["resolution"]
 CANVAS_W = 832
 CANVAS_H = 1024
 # the animate workflow's centre crop of the edit canvas to a square (FR 6,
@@ -95,24 +99,30 @@ def pronoun_forms(pronoun):
     return {"subj": subj.capitalize(), "sub": subj, "obj": obj, "pos": pos, "pos_cap": pos.capitalize(), "s": s}
 
 
-def check(src):
+def check(src, min_height_fraction=metrics.MIN_HEIGHT_FRACTION,
+          lower_band_fraction=metrics.LOWER_BAND_FRACTION):
     """FR 6: the still must be an A- or T-pose standing figure. Returns the
     measurement (`body_h`, `floor_y`, `centre_x`) when it stands; raises
-    metrics.FigureError naming the file and the failed rule when it does not."""
-    metrics.check_standing(src)
+    metrics.FigureError naming the file and the failed rule when it does not.
+    The standing fractions are the project's `metrics:` values
+    (sprite-pipeline-66)."""
+    metrics.check_standing(src, min_height_fraction, lower_band_fraction)
     return metrics.measure(src)
 
 
-def anchor_floor(floor_y, frame_size):
+def anchor_floor(floor_y, frame_size, reference_res=DRIVE_RES):
     """FR 6 + FR 14: the floor row in px of the anchored master on the
-    832x1024 edit canvas for a 704-res `floor_y` and the drive `frame_size`:
-    FR 14's drive rule shifts the 704-res floor by
-    `(max(frame_size, 704) - 704) // 2`, and the animate workflow's mapping
-    (centre crop from row CROP_Y, then scale by frame_size / 832) is undone:
+    832x1024 edit canvas for a reference-res `floor_y`, the drive
+    `frame_size` and the project's `drive.resolution` as `reference_res`
+    (sprite-pipeline-66):
+    FR 14's drive rule shifts the reference-res floor by
+    `(max(frame_size, reference_res) - reference_res) // 2`, and the animate
+    workflow's mapping (centre crop from row CROP_Y, then scale by
+    frame_size / 832) is undone:
     x 832 / frame_size + 96 — 524 -> 715.27 at 704, 524 -> 684 -> 651.75 at
     1024."""
-    canvas = max(int(frame_size), DRIVE_RES)
-    return (metrics.floor_for_canvas(floor_y, canvas) * CANVAS_W / int(frame_size)
+    canvas = max(int(frame_size), int(reference_res))
+    return (metrics.floor_for_canvas(floor_y, canvas, reference_res) * CANVAS_W / int(frame_size)
             + CROP_Y)
 
 
@@ -125,11 +135,12 @@ def body_target(frame_size, profile, d):
     return profile["dirs"][d]["body_h"] * CANVAS_W / frame_size
 
 
-def floor_line(frame_size, profile, d):
+def floor_line(frame_size, profile, d, reference_res=DRIVE_RES):
     """FR 6: the floor row in px of a figure facing `d` on the 832x1024 edit
-    canvas — `anchor_floor` of the profile's 704-res `dirs[d].floor_y`
-    (s 524 -> 715.27 at frame_size 704, 524 -> 651.75 at 1024)."""
-    return anchor_floor(profile["dirs"][d]["floor_y"], frame_size)
+    canvas — `anchor_floor` of the profile's reference-res `dirs[d].floor_y`
+    (s 524 -> 715.27 at frame_size 704, 524 -> 651.75 at 1024;
+    `reference_res` is the project's `drive.resolution`, sprite-pipeline-66)."""
+    return anchor_floor(profile["dirs"][d]["floor_y"], frame_size, reference_res)
 
 
 def _figure_mask(im, diff):
@@ -152,7 +163,7 @@ def _fill_holes(mask):
     return numpy.asarray(im)[1:-1, 1:-1] != 128
 
 
-def _place(src, dst, frame_size, profile, d, diff, fill_holes=False):
+def _place(src, dst, frame_size, profile, d, diff, fill_holes=False, reference_res=DRIVE_RES):
     """The FR 6 scale-and-paste shared by `anchor`, `reanchor` and `guide`.
 
     The figure of `src` (every pixel differing from its corner colour by
@@ -198,7 +209,7 @@ def _place(src, dst, frame_size, profile, d, diff, fill_holes=False):
     bx0, bx1 = int(xs.min()), int(xs.max()) + 1
     by0, by1 = int(ys.min()), int(ys.max()) + 1
     left = CANVAS_W // 2 - round((bx0 + bx1 - 1) / 2)
-    top = round(floor_line(frame_size, profile, d) + 1 - by1)
+    top = round(floor_line(frame_size, profile, d, reference_res) + 1 - by1)
     canvas = Image.new("RGB", STILL_SIZE, CHROMA_GREEN)
     car = numpy.array(canvas)  # writable copy of the flat chroma canvas
     # clip the paste rect to the canvas: only figure pixels move, the
@@ -215,7 +226,9 @@ def _place(src, dst, frame_size, profile, d, diff, fill_holes=False):
     return dst
 
 
-def anchor(src, dst, frame_size, profile, d):
+def anchor(src, dst, frame_size, profile, d, reference_res=DRIVE_RES,
+           min_height_fraction=metrics.MIN_HEIGHT_FRACTION,
+           lower_band_fraction=metrics.LOWER_BAND_FRACTION):
     """FR 6: prepare the anchored still (`master/still.png`) of a
     standing-figure still against the profile's direction `d`.
 
@@ -224,29 +237,33 @@ def anchor(src, dst, frame_size, profile, d):
     with CHROMA_GREEN: its feet row lands on `floor_line(frame_size, profile,
     d)` and its measured centre x lands on the canvas centre (x 416). Returns
     `dst`. Raises metrics.FigureError when the still is not a standing figure
-    (or cannot be read as an image at all).
+    (or cannot be read as an image at all). The standing fractions and the
+    `reference_res` drive resolution are the project's values
+    (sprite-pipeline-66).
     """
     try:
-        metrics.check_standing(src)
+        metrics.check_standing(src, min_height_fraction, lower_band_fraction)
     except metrics.FigureError:
         raise
     except Exception as e:
         # an unreadable or malformed source is a standing-rule failure too:
         # FigureError naming the file, never a traceback
         raise metrics.FigureError(str(src), "not a readable image") from e
-    return _place(src, dst, frame_size, profile, d, metrics.CORNER_DIFF)
+    return _place(src, dst, frame_size, profile, d, metrics.CORNER_DIFF,
+                  reference_res=reference_res)
 
 
-def reanchor(src, dst, frame_size, profile, d):
+def reanchor(src, dst, frame_size, profile, d, reference_res=DRIVE_RES):
     """FR 7: re-anchor a direction's raw edit (`master/<d>.edit.png`) to
     `master/<d>.png` — `anchor`'s scale-and-paste with direction `d`'s
     target and floor, centred at x 416, without the standing-figure rule (a
     T-pose wider than tall is re-anchored, not rejected). Returns `dst`.
     Raises metrics.FigureError naming `src` when it has no figure."""
-    return _place(src, dst, frame_size, profile, d, metrics.CORNER_DIFF)
+    return _place(src, dst, frame_size, profile, d, metrics.CORNER_DIFF,
+                  reference_res=reference_res)
 
 
-def guide(render, dst, frame_size, profile, d):
+def guide(render, dst, frame_size, profile, d, reference_res=DRIVE_RES):
     """FR 7: place a mannequin render facing `d` on the edit canvas as the
     direction's guide (`master/<d>.guide.png`). The render's silhouette is
     every pixel differing from its corner colour by more than GUIDE_DIFF,
@@ -256,7 +273,8 @@ def guide(render, dst, frame_size, profile, d):
     `d`'s target, feet on its floor line, centred at x 416, on CHROMA_GREEN.
     Returns `dst`. Raises metrics.FigureError naming `render` when it has no
     silhouette."""
-    return _place(render, dst, frame_size, profile, d, GUIDE_DIFF, fill_holes=True)
+    return _place(render, dst, frame_size, profile, d, GUIDE_DIFF, fill_holes=True,
+                  reference_res=reference_res)
 
 
 def size_master(src, dst_dir, size=STILL_SIZE):

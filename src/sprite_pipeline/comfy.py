@@ -21,6 +21,10 @@ import uuid
 from pathlib import Path
 
 from sprite_pipeline import config
+# sprite-pipeline-66: the animate pose-strength CLI default is the project
+# default; comfy never imports project beyond it (no cycle: project imports
+# only metrics and config)
+from sprite_pipeline.project import POSE_STRENGTH_DEFAULT
 
 # slot suffix -> input name on the node
 SLOT_INPUTS = {
@@ -285,11 +289,17 @@ def build_parser():
     n.add_argument("--prompt", required=True)
     n.add_argument("--pose-prompt", default="")
     n.add_argument("--negative", default="")
-    n.add_argument("--w", type=int, default=704)
-    n.add_argument("--h", type=int, default=704)
+    # sprite-pipeline-66: no canvas default — `stages.plan_pair` always
+    # passes the project's `--w`/`--h`; a manual call without them posts
+    # null and ComfyUI's own node value applies
+    n.add_argument("--w", type=int, default=None)
+    n.add_argument("--h", type=int, default=None)
     n.add_argument("--length", type=int, required=True)
     n.add_argument("--seed", type=int, default=0)
-    n.add_argument("--pose-strength", type=float, default=1.0)
+    # sprite-pipeline-66: defaults to the project default (the
+    # project.Project.pose_strength default, POSE_STRENGTH_DEFAULT); the
+    # stage names the flag whenever the effective value is another one
+    n.add_argument("--pose-strength", type=float, default=POSE_STRENGTH_DEFAULT)
     n.add_argument("--prefix", default="anim/a")
     n.add_argument("--copy-to", required=True, help="path to write the output clip")
     n.add_argument("--set", action="append", default=[], type=_slot_value, metavar="SLOT=JSON",

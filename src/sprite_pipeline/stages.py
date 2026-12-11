@@ -26,11 +26,6 @@ from sprite_pipeline import comfy, config, metrics, project, stills
 
 PACKAGE = Path(__file__).resolve().parent
 
-# FR 8 (amendment 3): the review stop's advisory size band — a direction
-# still whose size ratio lies outside it prints CHECK; nothing ever blocks
-SIZE_CHECK_LOW = 0.85
-SIZE_CHECK_HIGH = 1.15
-
 FACING = {"s": 0, "se": 45, "e": 90, "ne": 135, "n": 180}
 # the mannequin A-pose (amendment 13, dec: dec-799): degrees the mannequin
 # render (the FR 7 guide and `mannequin-profile`) lowers both upper arms.
@@ -47,7 +42,6 @@ STAGES = PAIR_STAGES + KIT_STAGES
 # One definition lives in project.py (drive_key hashes it); re-exported here
 # so stages.DRIVE_ELEV keeps resolving and plan_pair shares that definition.
 DRIVE_ELEV = project.DRIVE_ELEV
-DRIVE_ORTHO = 3.0  # render_drive.py camera ortho_scale at sprite.frame_size
 
 
 class StageCtx:
@@ -333,9 +327,17 @@ class StageCtx:
                 # the A-pose drop rides only with the mannequin render (amendment 13)
                 argv += ["--arm-drop", str(anim.arm_drop)]
             # FR 2: render_size widens the camera by the same ratio, so the
-            # mannequin keeps the frame-size pixel scale and no limb clips
+            # mannequin keeps the frame-size pixel scale and no limb clips.
+            # sprite-pipeline-66: ortho= is the project's drive.ortho_scale
+            # widened by the same render/frame ratio (the old `DRIVE_ORTHO`
+            # literal, now a project key; at its default 3.0 the argv is
+            # byte-for-byte the old one). res= stays the render_size pair:
+            # the plan always names it, so render_drive's 576/704 fallbacks
+            # remain a script-run default `go` never reaches, and the
+            # drive_key's render_size slot re-renders on a change.
             size = p.drive.render_size
-            argv += [f"res={size}", f"ortho={DRIVE_ORTHO * size / p.sprite.frame_size:.6f}"]
+            argv += [f"res={size}",
+                     f"ortho={p.drive.ortho_scale * size / p.sprite.frame_size:.6f}"]
             # FR 4: the canvas is the union over every generated direction of
             # the animation, so a direction whose frames are not rendered yet
             # is rendered here too (same camera, its own facing)
@@ -371,6 +373,12 @@ class StageCtx:
             vals = {**p.animate, **anim.animate}
             seed = (cs.overrides.get(f"{anim.name}-{d}") or {}).get("seed", vals.pop("seed", p.seed))
             pose_strength = vals.pop("pose_strength", p.pose_strength)
+            # sprite-pipeline-66: the comfy CLI's own default is the project
+            # default (POSE_STRENGTH_DEFAULT), so the flag rides whenever the
+            # effective value is any other one — the example project's 0.85
+            # reaches comfy explicitly, and the CLI's 704/704 canvas defaults
+            # are gone (the stage always passes --w/--h)
+            carry_pose_strength = pose_strength != project.POSE_STRENGTH_DEFAULT
             # per-animation workflow override (FR 3): anim.workflow replaces
             # p.workflows["animate"] for that animation; both are absolute,
             # resolved at load (FR 1)
@@ -389,6 +397,10 @@ class StageCtx:
                 cmds.append((("place_ref", ref, placed, *(str(v) for v in f0), str(w), str(h),
                               f"{ratio:g}", *(str(c) for c in bg)), "place-ref"))
                 ref = placed
+            # sprite-pipeline-66: the comfy CLI carries no canvas default —
+            # the stage always passes the project's (the auto canvas, else
+            # the frame-size square); `--pose-strength` rides on a project
+            # override and the project default is the CLI's own default
             argv = [sys.executable, "-m", "sprite_pipeline.comfy", "animate",
                     "--workflow", str(wf),
                     "--ref", ref, "--video",
@@ -400,7 +412,9 @@ class StageCtx:
                     "--prompt", stills.animate_prompt(
                         project.load_view(p.view), p.style, cs, anim, d),
                     "--pose-prompt", vals.pop("pose_prompt", pose)]
-            if pose_strength != 1.0:
+            if carry_pose_strength:
+                # a pose strength other than the CLI's default (the project
+                # default) is named on the command line
                 argv += ["--pose-strength", str(pose_strength)]
             if "negative" in vals:  # FR 12
                 argv += ["--negative", vals.pop("negative")]
@@ -443,7 +457,10 @@ class StageCtx:
             argv = [sys.executable, "-m", "sprite_pipeline.pixelize",
                     "--ref", str(self.master(char) / f"{p.still_dir}.keyed.png"),
                     "--colors", str(p.sprite.colors),
-                    "--accent-boost", str(p.sprite.accent_boost), "--fps", str(p.sprite.fps),
+                    "--accent-boost", str(p.sprite.accent_boost),
+                    # sprite-pipeline-66: the gif frame rate is the project's
+                    # pixelize.fps (the pixelize CLI's own default is None)
+                    "--fps", str(p.pixelize.fps),
                     "--out", str(self.sprite_out(char))]
             cs = next(c for c in p.characters if c.name == char)
             for d in dirs:  # dir-major, matching batch_dir8.sh's set order
@@ -468,24 +485,29 @@ class StageCtx:
         raise ValueError(stage)
 
 
-def size_note(ratio):
+def size_note(ratio, low=project.SIZE_CHECK_DEFAULTS["low"],
+              high=project.SIZE_CHECK_DEFAULTS["high"]):
     """FR 8 (amendment 3): the size report of one direction still — the
-    two-decimal ratio (`0.97`), plus ` CHECK` below SIZE_CHECK_LOW or above
-    SIZE_CHECK_HIGH; an unmeasurable still (None) reads `n/a CHECK`."""
+    two-decimal ratio (`0.97`), plus ` CHECK` below `low` or above `high`
+    (the project's `size_check:` band, sprite-pipeline-66; its defaults are
+    the `project.SIZE_CHECK_DEFAULTS` values); an unmeasurable still (None)
+    reads `n/a CHECK`."""
     if ratio is None:
         return "n/a CHECK"
-    flag = " CHECK" if not SIZE_CHECK_LOW <= ratio <= SIZE_CHECK_HIGH else ""
+    flag = " CHECK" if not low <= ratio <= high else ""
     return f"{ratio:.2f}{flag}"
 
 
-def size_line(char, d, anim_name, r, target):
+def size_line(char, d, anim_name, r, target, low=project.SIZE_CHECK_DEFAULTS["low"],
+              high=project.SIZE_CHECK_DEFAULTS["high"]):
     """FR 19: the size log of one pixel set: `size x<target/r>`, plus
-    ` CHECK` when r / target is outside SIZE_CHECK_LOW-SIZE_CHECK_HIGH; an
-    unmeasurable set (r None) reads `size n/a CHECK`."""
+    ` CHECK` when r / target is outside the `low`-`high` band (the project's
+    `size_check:`, sprite-pipeline-66); an unmeasurable set (r None) reads
+    `size n/a CHECK`."""
     head = f"{char} {d}-{anim_name}: size"
     if r is None:
         return f"{head} n/a CHECK"
-    flag = " CHECK" if size_note(r / target).endswith("CHECK") else ""
+    flag = " CHECK" if size_note(r / target, low, high).endswith("CHECK") else ""
     return f"{head} x{target / r:.2f}{flag}"
 
 

@@ -14,7 +14,7 @@ while args:
     else:
         rest.append(x)
 args = rest
-opts = dict(x.split("=", 1) for x in args if "=" in x)  # res=<px> ortho=<scale> for a larger canvas
+opts = dict(x.split("=", 1) for x in args if "=" in x)  # res=<px> ortho=<scale> rw/rh=<px> for a larger canvas
 args = [x for x in args if "=" not in x]
 glb, action, out, facing, elev, repeats, pre, post = args[:8]
 head_pitch = float(args[8]) if len(args) > 8 else 0.0
@@ -72,7 +72,11 @@ sh = sc.display.shading; sh.light = "STUDIO"; sh.color_type = "SINGLE"; sh.singl
 sh.show_cavity = True; sh.show_shadows = False
 sc.world = bpy.data.worlds.new("w"); sc.world.color = (0.35, 0.35, 0.37)
 sh.background_type = "WORLD" if hasattr(sh, "background_type") else sh.background_type
-import os; sc.render.resolution_x, sc.render.resolution_y = int(opts.get("res", os.environ.get("RW", 576))), int(opts.get("res", os.environ.get("RH", 704)))
+# res= is the drive camera's resolution (the project's drive.resolution: it
+# sets the ORTHO x and Y below, as it always did); rw=/rh= are the project's
+# render_size pair, passed by the plan (sprite-pipeline-66) — the 576/704 and
+# RW/RH fallbacks below are what a script run without the plan always used.
+import os; sc.render.resolution_x, sc.render.resolution_y = int(opts.get("rw", opts.get("res", os.environ.get("RW", 576)))), int(opts.get("rh", opts.get("res", os.environ.get("RH", 704))))
 sc.render.film_transparent = True; sc.render.image_settings.color_mode = "RGBA"  # FR 1: composited on drive.background later
 sc.render.image_settings.file_format = "PNG"
 for i, f in enumerate(frames):

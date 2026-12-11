@@ -124,7 +124,7 @@ def _print_ref_size(ctx, char, d, out):
     The `s` stop and the full review stop print it for their directions;
     the same inputs print the same line and label."""
     ratio = ctx.ref_size(char, d)
-    note = stages.size_note(ratio)
+    note = stages.size_note(ratio, ctx.project.size_check.low, ctx.project.size_check.high)
     size = "n/a" if ratio is None else f"{ratio:.2f}x"
     flag = " CHECK" if note.endswith("CHECK") else ""
     print(f"[{char}/{d}] ref size {size}{flag}", file=out)
@@ -237,7 +237,8 @@ def _guided_edit(ctx, turn, cs, profile, char, d, ref, seed, log, out):
     dst =ctx.dir_still(char, d)
     try:
         render = render_mannequin(p.animations[0].source, d, cached=True)
-        stills.guide(render, guide, p.sprite.frame_size, profile, d)
+        stills.guide(render, guide, p.sprite.frame_size, profile, d,
+                     p.drive.resolution)
     except (SystemExit, metrics.FigureError) as e:
         print(f"[{char}/{d}] guide {guide} failed: {e}", file=out)
         return False
@@ -253,7 +254,7 @@ def _guided_edit(ctx, turn, cs, profile, char, d, ref, seed, log, out):
     if not run_cmds(ctx, [(argv, "edit")], log, out):
         return False
     try:
-        stills.reanchor(raw, dst, p.sprite.frame_size, profile, d)
+        stills.reanchor(raw, dst, p.sprite.frame_size, profile, d, p.drive.resolution)
     except metrics.FigureError as e:
         print(f"[{char}/{d}] re-anchor failed: {e}", file=out)
         return False
@@ -292,7 +293,9 @@ def run_stills(ctx, turn, char, reroll, force, log, out, no_stop=False):
             if force or not anchored.is_file():
                 print(f"[{char}] still preparation: anchor {cs.still} -> {anchored}",
                       file=out)
-                stills.anchor(cs.still, anchored, p.sprite.frame_size, profile, "s")
+                stills.anchor(cs.still, anchored, p.sprite.frame_size, profile, "s",
+                              p.drive.resolution, p.metrics.min_height_fraction,
+                              p.metrics.lower_band_fraction)
             # FR 10 amendment 2: fingerprint the source still whenever the
             # stills are prepared (also refreshes a missing/legacy hash)
             ctx.write_source_hash(char, cs)
@@ -430,9 +433,18 @@ def render_mannequin(glb, d="s", cached=False):
     from sprite_pipeline.project import Project
     ctx = stages.StageCtx(Project(path=Path.cwd(), style="", view="isometric",
                                   generate=["s"], mirror={},
+                                  # the drive defaults (project.DRIVE_DEFAULTS):
+                                  # the mannequin renders at the project's
+                                  # drive resolution with the default camera
                                   sprite=project.Sprite(scale=1.0, colors=40,
                                                         accent_boost=3, fps=30,
-                                                        frame_size=metrics.DRIVE_RES),
+                                                        frame_size=project.DRIVE_DEFAULTS["resolution"]),
+                                  drive=project.Drive(
+                                      tuple(project.DRIVE_DEFAULTS["background"]),
+                                      project.DRIVE_DEFAULTS["render_size"],
+                                      project.DRIVE_DEFAULTS["scale"],
+                                      resolution=project.DRIVE_DEFAULTS["resolution"],
+                                      ortho_scale=project.DRIVE_DEFAULTS["ortho_scale"]),
                                   naming="{animation}_{dir}", export="godot",
                                   seed=0, pose_strength=1.0, output=Path("out"),
                                   rig={"neck": "DEF-neck", "head": "DEF-head"},
@@ -489,7 +501,8 @@ def cmd_mannequin_profile(args, out):
         for d in stages.FACING:
             m = metrics.measure(render_mannequin(glb, d))
             dirs[d] = {"body_h": m["body_h"], "floor_y": m["floor_y"]}
-        entry = {"glb_name": glb.name, "resolution": metrics.DRIVE_RES, "dirs": dirs}
+        entry = {"glb_name": glb.name,
+                 "resolution": project.DRIVE_DEFAULTS["resolution"], "dirs": dirs}
         digest = metrics.glb_sha256(glb)
         path = project.user_profiles_path()
         try:
@@ -590,7 +603,8 @@ def _go(args, out, load_kwargs=None):
                 # any other read error (not an image at all) is reported as
                 # the same exit-2 project error, never a traceback
                 try:
-                    stills.check(cs.still)
+                    stills.check(cs.still, proj.metrics.min_height_fraction,
+                                 proj.metrics.lower_band_fraction)
                 except ValueError:
                     raise
                 except Exception as e:
@@ -770,7 +784,9 @@ def _go(args, out, load_kwargs=None):
                 for d in dirs:
                     for n in anim_names:
                         _, r = ctx.size_match(char, proj.animation(n), d)
-                        print(stages.size_line(char, d, n, r, proj.reference.height_ratio), file=out)
+                        print(stages.size_line(char, d, n, r, proj.reference.height_ratio,
+                                                proj.size_check.low, proj.size_check.high),
+                              file=out)
             if dry:
                 for cmd_argv, label in ctx.plan_kit_stage(char, s, anim_names, dirs):
                     _print_plan_line(char, s, cmd_argv, out)

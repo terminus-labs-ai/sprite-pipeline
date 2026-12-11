@@ -11,15 +11,28 @@ sprite: {scale: 0.2023, colors: 40, accent_boost: 3, fps: 30, frame_size: 704}
 naming: "{animation}_{dir}"
 export: godot
 # drive: the mannequin drive render (each value shown is its default)
-#   background   flat [r, g, b] key colour the transparent drive is composited on
-#   render_size  square Blender render size in px
-#   scale        scale of the rendered frames when an animation sets no drive_scale
-#   margin       auto canvas: the union body box of all directions times this
-#   aspect       auto canvas: [w, h] the canvas is never narrower than
-drive: {background: [30, 202, 24], render_size: 1152, scale: 0.605, margin: 1.3, aspect: [16, 9]}
+#   background    flat [r, g, b] key colour the transparent drive is composited on
+#   render_size   square Blender render size in px
+#   scale         scale of the rendered frames when an animation sets no drive_scale
+#   margin        auto canvas: the union body box of all directions times this
+#   aspect        auto canvas: [w, h] the canvas is never narrower than
+#   resolution    drive camera resolution in px (the profiles' reference res)
+#   ortho_scale   drive camera ortho scale at frame_size px
+drive: {background: [30, 202, 24], render_size: 1152, scale: 0.605, margin: 1.3, aspect: [16, 9], resolution: 704, ortho_scale: 3.0}
 # reference: height_ratio is the placed reference's body height over the
 # scaled mannequin's first-frame body height (default 1.07)
 reference: {height_ratio: 1.07}
+# size_check: the review stop's advisory size band (sprite-pipeline-66) — a
+# direction still whose size ratio lies below low or above high prints CHECK;
+# nothing ever blocks
+size_check: {low: 0.85, high: 1.15}
+# metrics: the standing-figure rule (FR 6) — a figure shorter than
+# min_height_fraction of the image is too small, and its feet must lie in the
+# lower lower_band_fraction of the image
+metrics: {min_height_fraction: 0.2, lower_band_fraction: 0.2}
+# pixelize: fps is the frame rate the pixelize step's gif previews play at
+# (the sprite.fps key still drives the drives, clips and export)
+pixelize: {fps: 16}
 # animate: values for the animate workflow's sp:<key> nodes; an animation's
 # own animate: block overrides any of them. A key left out leaves the
 # workflow's own value. The values below match the shipped animate.json.
