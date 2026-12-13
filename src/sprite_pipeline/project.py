@@ -69,6 +69,16 @@ FACING_LINE_DEFAULT = True
 # sprite-pipeline-66: the project default for `pose_strength` (the top-level
 # key, `animate.pose_strength` and the comfy CLI default all fall back here)
 POSE_STRENGTH_DEFAULT = 1.0
+# sprite-pipeline-66: the remaining project defaults named so a caller builds
+# a stand-in project from the definitions instead of re-literalising them
+# (the mannequin render's stand-in, `cli.render_mannequin`). `sprite:` itself
+# names no defaults — every one of its keys is required — so these record the
+# example project's documented values, not a loader fallback.
+SPRITE_SCALE_DEFAULT = 0.2023
+SPRITE_COLORS_DEFAULT = 40
+SPRITE_ACCENT_BOOST_DEFAULT = 3
+SPRITE_FPS_DEFAULT = 30
+SEED_DEFAULT = 0
 
 
 class ProjectError(ValueError):

@@ -73,9 +73,9 @@ sh.show_cavity = True; sh.show_shadows = False
 sc.world = bpy.data.worlds.new("w"); sc.world.color = (0.35, 0.35, 0.37)
 sh.background_type = "WORLD" if hasattr(sh, "background_type") else sh.background_type
 # sprite-pipeline-66: the render extent is the plan's rw=/rh= opts (the
-# drive render_size pair). The 576/704 pair below is the script's own
-# manual-run fallback, reached only when neither the opt nor the RW/RH env
-# names an extent; `go` always passes both opts.
+# drive render_size pair; the 576/704 literal pair on the next line is the
+# script's own manual-run fallback, reached only when neither the opt nor the
+# RW/RH env names an extent — `go` always passes both opts).
 import os; sc.render.resolution_x, sc.render.resolution_y = int(opts.get("rw", os.environ.get("RW", 576))), int(opts.get("rh", os.environ.get("RH", 704)))
 sc.render.film_transparent = True; sc.render.image_settings.color_mode = "RGBA"  # FR 1: composited on drive.background later
 sc.render.image_settings.file_format = "PNG"

@@ -433,12 +433,16 @@ def render_mannequin(glb, d="s", cached=False):
     from sprite_pipeline.project import Project
     ctx = stages.StageCtx(Project(path=Path.cwd(), style="", view="isometric",
                                   generate=["s"], mirror={},
-                                  # the drive defaults (project.DRIVE_DEFAULTS):
-                                  # the mannequin renders at the project's
-                                  # drive resolution with the default camera
-                                  sprite=project.Sprite(scale=1.0, colors=40,
-                                                        accent_boost=3, fps=30,
-                                                        frame_size=project.DRIVE_DEFAULTS["resolution"]),
+                                  # the project defaults (project.py): this
+                                  # stand-in renders at the drive defaults,
+                                  # each value named through its project.py
+                                  # definition rather than re-literalised
+                                  sprite=project.Sprite(
+                                      scale=project.SPRITE_SCALE_DEFAULT,
+                                      colors=project.SPRITE_COLORS_DEFAULT,
+                                      accent_boost=project.SPRITE_ACCENT_BOOST_DEFAULT,
+                                      fps=project.SPRITE_FPS_DEFAULT,
+                                      frame_size=project.DRIVE_DEFAULTS["resolution"]),
                                   drive=project.Drive(
                                       tuple(project.DRIVE_DEFAULTS["background"]),
                                       project.DRIVE_DEFAULTS["render_size"],
@@ -446,7 +450,9 @@ def render_mannequin(glb, d="s", cached=False):
                                       resolution=project.DRIVE_DEFAULTS["resolution"],
                                       ortho_scale=project.DRIVE_DEFAULTS["ortho_scale"]),
                                   naming="{animation}_{dir}", export="godot",
-                                  seed=0, pose_strength=1.0, output=Path("out"),
+                                  seed=project.SEED_DEFAULT,
+                                  pose_strength=project.POSE_STRENGTH_DEFAULT,
+                                  output=Path("out"),
                                   rig={"neck": "DEF-neck", "head": "DEF-head"},
                                   workflows={}, characters=[], animations=[]),
                           config.load())

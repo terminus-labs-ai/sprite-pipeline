@@ -51,7 +51,8 @@ animate:
   shift: 5                  # ModelSamplingSD3 shift (sp:shift)
   cfg: 1.5                  # classifier-free guidance (sp:cfg)
   seed: 7                   # ComfyUI seed (replaces top-level seed; default 0)
-  pose_strength: 0.85       # pose strength (replaces top-level pose_strength; default 1.0)
+  pose_strength: 0.85       # pose strength (replaces top-level pose_strength;
+                            # the pose_strength default is 1.0)
   pose_start_percent: 0.0   # where pose guidance starts (sp:pose_start_percent)
   pose_end_percent: 1.0     # where pose guidance ends (sp:pose_end_percent)
   reference_image_strength: 1.0  # reference image strength (sp:reference_image_strength)
