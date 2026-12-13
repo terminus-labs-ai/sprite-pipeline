@@ -57,6 +57,21 @@ TUNABLES = {
 }
 
 
+def _sha256_hex(payload):
+    import hashlib
+
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _payload_key(payload):
+    """The 16-hex drive key of a hand-written payload dict, keyed the way a
+    cache key is keyed (sorted-key JSON, first 16 hex digits of sha256) —
+    written here so the rebuild never calls `Project.drive_key`."""
+    import json
+
+    return _sha256_hex(json.dumps(payload, sort_keys=True).encode())[:16]
+
+
 def drive_tail(*, resolution=704, ortho_scale=3.0, render_size=1152, frame_size=704):
     """The four opts `plan_pair` names after render_drive.py's positional
     slots: the camera's res=, its ortho= widened to render_size (six
@@ -317,6 +332,100 @@ class TestAC1R2DriveCameraKeys(unittest.TestCase):
             tails.append(argv[-4:])
         # and the two cases really are different shapes
         self.assertNotEqual(tails[0], tails[1])
+
+    def sp66_payload(self, p, anim, resolution=None, ortho_scale=None):
+        """sprite-pipeline-80 AC1-r1, AC2-r1: a hand-written rebuild of the
+        `drive_key` payload over a loaded project — the same members written
+        here, with no call to `Project.drive_key` — returned as a dict so a
+        slot is compared by value and not only through the 16-hex key.
+
+        With no override the two camera slots carry the sp66 fold:
+        `resolution` is `drive.resolution * drive.render_size`, `ortho_scale`
+        the camera's ortho at frame_size. `resolution` / `ortho_scale` replace
+        their whole slot value, so the same rebuild also yields the payload a
+        factor-dropping fold produces: `resolution=704` is the slot holding
+        the bare resolution, `ortho_scale=3.0` the slot holding the bare ortho
+        scale. Every other member repeats the payload at the example's own
+        values (the drive block of examples/isometric/project.yaml,
+        death-repro FR 4's margin 1.3 and aspect [16, 9], the elevation 45 the
+        motion library carries, the example's generate list)."""
+        glb_bytes = anim.source.read_bytes()
+        payload = {
+            "glb": _sha256_hex(glb_bytes),
+            "action": anim.action, "repeats": anim.repeats, "pre": anim.pre,
+            "post": anim.post, "head_lift": anim.head_lift,
+            "rig": {"neck": p.rig["neck"], "head": p.rig["head"]},
+            "elev": 45, "frame_size": p.sprite.frame_size,
+            "background": list(p.drive.background),
+            "render_size": p.drive.render_size,
+            "resolution": p.drive.resolution * p.drive.render_size,
+            "ortho_scale": (p.drive.ortho_scale * p.drive.render_size
+                            / p.sprite.frame_size),
+            "drive_scale": p.drive_scale(anim),
+            "margin": 1.3, "aspect": [16, 9],
+            "directions": ["s", "se", "e", "ne", "n"]}
+        if resolution is not None:
+            payload["resolution"] = resolution
+        if ortho_scale is not None:
+            payload["ortho_scale"] = ortho_scale
+        return payload
+
+    def test_r2d5_the_key_folds_the_resolution_times_render_at_its_value(self):
+        """AC1-r1: on the test_hygiene fixture project (examples/isometric
+        with its still and GLB stubbed) the rebuilt resolution slot is the
+        product 704 * 1152 = 811008, and the production `Project.drive_key` is
+        the key of exactly that payload — so dropping
+        `* self.drive.render_size` from the resolution fold in project.py makes
+        this test fail: that fold is the key of the payload whose resolution
+        slot holds the bare resolution 704 (the ortho slot left the fold's),
+        and the real key is asserted against it.
+
+        The value, not a difference between two inputs, is what pins the
+        factor: 352 * 2304 and 704 * 1152 are both 811008 (test_r2d3's
+        collision pair), so no pair of inputs separates the product from the
+        bare resolution on its own."""
+        from test_hygiene import fixture
+
+        with tempfile.TemporaryDirectory() as t:
+            p = project.load_project(fixture(t) / "project.yaml")
+            for anim in p.animations:
+                rebuilt = self.sp66_payload(p, anim)
+                self.assertEqual(  # the hand-written expected side
+                    rebuilt["resolution"], 704 * 1152)
+                glb = anim.source.read_bytes()
+                self.assertEqual(  # the production fold IS this payload
+                    p.drive_key(anim, glb), _payload_key(rebuilt), anim.name)
+                self.assertNotEqual(  # and not the fold without the factor
+                    p.drive_key(anim, glb),
+                    _payload_key(self.sp66_payload(p, anim, resolution=704)),
+                    f"{anim.name}: the resolution slot is not the product "
+                    f"with render_size")
+
+    def test_r2d6_the_key_folds_the_ortho_at_its_value(self):
+        """AC2-r1: the rebuilt ortho slot is `3.0 * 1152 / 704` (the camera's
+        ortho widened to frame_size — the value the plan formats as ortho=),
+        and the production `Project.drive_key` is the key of exactly that
+        payload, so dropping `* self.drive.render_size` from the ortho fold in
+        project.py makes this test fail: that fold is the key of the payload
+        whose ortho slot holds the bare ortho scale 3.0 (the resolution slot
+        left the fold's).
+        """
+        from test_hygiene import fixture
+
+        with tempfile.TemporaryDirectory() as t:
+            p = project.load_project(fixture(t) / "project.yaml")
+            for anim in p.animations:
+                rebuilt = self.sp66_payload(p, anim)
+                self.assertEqual(  # the hand-written expected side
+                    rebuilt["ortho_scale"], 3.0 * 1152 / 704)
+                glb = anim.source.read_bytes()
+                self.assertEqual(  # the production fold IS this payload
+                    p.drive_key(anim, glb), _payload_key(rebuilt), anim.name)
+                self.assertNotEqual(  # and not the fold without the factor
+                    p.drive_key(anim, glb),
+                    _payload_key(self.sp66_payload(p, anim, ortho_scale=3.0)),
+                    f"{anim.name}: the ortho slot is not the camera's ortho "
+                    f"at frame_size")
 
     def test_r2f_validation_names_the_key(self):
         import shutil
