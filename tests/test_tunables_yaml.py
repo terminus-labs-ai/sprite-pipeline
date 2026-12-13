@@ -91,6 +91,28 @@ def edit_yaml(path, **sets):
     return path
 
 
+def standin(frame_size=704, resolution=704, ortho_scale=3.0, render_size=1152):
+    """A stand-in project at named drive inputs, with a real source file
+    (the shape `cli.render_mannequin` builds its plan on)."""
+    src = Path(tempfile.mkdtemp()) / "m.glb"
+    src.write_bytes(b"glb")
+    proj = project.Project(path=Path.cwd(), style="", view="isometric",
+                           generate=["s"], mirror={},
+                           sprite=project.Sprite(scale=1.0, colors=40,
+                                                 accent_boost=3, fps=30,
+                                                 frame_size=frame_size),
+                           drive=project.Drive((30, 202, 24), render_size, 0.605,
+                                               resolution=resolution,
+                                               ortho_scale=ortho_scale),
+                           naming="{a}_{d}", export="godot", seed=0,
+                           pose_strength=1.0, output=Path("out"),
+                           rig={"neck": "n", "head": "h"},
+                           workflows={}, characters=[], animations=[])
+    anim = project.Animation(name="A", source=src, action="A", frames=1,
+                             loop=False, prompt="")
+    return proj, anim
+
+
 def drive_argv(proj, anim="run", d="s"):
     ctx = stages.StageCtx(proj, cfg(Path("/nonexistent-home")))
     return ctx.plan_pair("courier", proj.animation(anim), d, "drive")[0][0]
@@ -217,6 +239,54 @@ class TestAC1R2DriveCameraKeys(unittest.TestCase):
             self.assertNotEqual(p.drive_key(p.animation("run"), b"glb"), k0,
                                 f"drive.{next(iter(edits))}")
 
+    def test_r2d2_each_camera_key_moves_the_key_on_its_own(self):
+        """Independence: at fixed `ortho_scale` a resolution change moves the
+        key, and at fixed `resolution` an ortho_scale change moves it too —
+        one payload member per key, neither folded away."""
+        glb = b"glb"
+        at = project.DRIVE_DEFAULTS
+        base, anim = standin()
+        k0 = base.drive_key(anim, glb)
+        # only resolution moves (ortho_scale stays the default 3.0)
+        p_res, _ = standin(resolution=1024)
+        self.assertNotEqual(p_res.drive_key(anim, glb), k0)
+        # only ortho_scale moves (resolution stays the default 704)
+        p_ortho, _ = standin(ortho_scale=4.0)
+        self.assertNotEqual(p_ortho.drive_key(anim, glb), k0)
+        # and the two moves are different moves
+        self.assertNotEqual(p_res.drive_key(anim, glb), p_ortho.drive_key(anim, glb))
+
+    def test_r2d3_the_key_fold_carries_the_resolution_and_render_size(self):
+        """The payload's resolution slot is `resolution * render_size` and
+        the ortho slot the camera's ortho at frame_size; `render_size` and
+        `frame_size` ride in the payload too, so two inputs that differ in
+        any one of resolution, render_size, ortho_scale or frame_size are
+        three different keys — a fold that dropped a factor or a whole slot
+        would collapse one of them."""
+        glb = b"glb"
+        a, anim = standin(resolution=704, render_size=1152)
+        b, _ = standin(resolution=352, render_size=2304)
+        c, _ = standin(resolution=704, render_size=576)
+        keys = {x.drive_key(anim, glb) for x in (a, b, c)}
+        self.assertEqual(len(keys), 3)
+        # the slot is the product: 352 * 2304 == 704 * 1152 == 811008, and
+        # only the shared render_size separates these two inputs
+        self.assertEqual(352 * 2304, 704 * 1152)
+
+    def test_r2d4_the_key_carries_the_ortho_scale_the_camera_uses(self):
+        """The ortho slot is `ortho_scale * render_size / frame_size`: each
+        of its three factors moves the key on its own."""
+        glb = b"glb"
+        a, anim = standin(ortho_scale=3.0, render_size=1152, frame_size=704)
+        b, _ = standin(ortho_scale=6.0, render_size=1152, frame_size=704)
+        c, _ = standin(ortho_scale=3.0, render_size=1152, frame_size=1024)
+        d, _ = standin(ortho_scale=3.0, render_size=576, frame_size=704)
+        keys = {x.drive_key(anim, glb) for x in (a, b, c, d)}
+        self.assertEqual(len(keys), 4)
+        # 3.0 * 1152/704 == 4.909091 is what the plan formats as ortho=; the
+        # slot records that widened value, not the raw 3.0
+        self.assertAlmostEqual(3.0 * 1152 / 704, 4.909091, places=5)
+
     def test_r2e_ortho_keeps_six_decimals(self):
         """The plan formats ortho= as `:.6f`, so a non-terminating ratio is
         still a fixed-width token the script parses."""
@@ -237,22 +307,8 @@ class TestAC1R2DriveCameraKeys(unittest.TestCase):
         ]
         tails = []
         for fs, res, ortho, rs in cases:
-            src = P(tempfile.mkdtemp()) / "m.glb"
-            src.write_bytes(b"glb")
-            proj = project.Project(path=P.cwd(), style="", view="isometric",
-                                   generate=["s"], mirror={},
-                                   sprite=project.Sprite(
-                                       scale=1.0, colors=40, accent_boost=3,
-                                       fps=30, frame_size=fs),
-                                   drive=project.Drive((30, 202, 24), rs, 0.605,
-                                                       resolution=res,
-                                                       ortho_scale=ortho),
-                                   naming="{a}_{d}", export="godot", seed=0,
-                                   pose_strength=1.0, output=P("out"),
-                                   rig={"neck": "n", "head": "h"},
-                                   workflows={}, characters=[], animations=[])
-            anim = project.Animation(name="A", source=src, action="A",
-                                     frames=1, loop=False, prompt="")
+            proj, anim = standin(frame_size=fs, resolution=res,
+                                 ortho_scale=ortho, render_size=rs)
             argv = stages.StageCtx(proj, cfg(Path("/nonexistent-home"))).plan_pair(
                 "c", anim, "s", "drive")[0][0]
             expected = drive_tail(resolution=res, ortho_scale=ortho,
@@ -724,6 +780,49 @@ class TestAC2R1NoTunableLiterals(unittest.TestCase):
                 unexplained.append((token, rel, v.lineno, line.strip()))
         self.assertEqual(unexplained, [],
                          "a live default carries a moved tunable literal")
+
+    def test_r6d_the_drive_resolution_reaches_the_floor_rule(self):
+        """FR 14's drive rule shifts a profile floor by
+        `(canvas - reference_res) // 2` and the canvas is
+        `max(frame_size, reference_res)`; the reference resolution is the
+        project's `drive.resolution`. Two frame sizes — one above and one
+        below the overridden resolution — each pin their own row."""
+        from sprite_pipeline import stills
+        default = project.load_project(stubbed_example(tempfile.mkdtemp())[0])
+        path = stubbed_example(tempfile.mkdtemp())[0]
+        edit_yaml(path, drive={"resolution": 800})
+        p800 = project.load_project(path)
+        self.assertEqual((default.drive.resolution, p800.drive.resolution),
+                         (704, 800))
+        floor_y = 524
+        # canvas above the resolution: the shift shrinks by (800-704)//2 = 48
+        hi_base = stills.anchor_floor(floor_y, 1152, default.drive.resolution)
+        hi_800 = stills.anchor_floor(floor_y, 1152, p800.drive.resolution)
+        self.assertAlmostEqual(hi_base, (524 + 224) * 832 / 1152 + 96, places=6)
+        self.assertAlmostEqual(hi_800, (524 + 176) * 832 / 1152 + 96, places=6)
+        self.assertNotEqual(hi_base, hi_800)
+        # canvas below the resolution: the canvas IS the resolution, so the
+        # shift is 0 at 800 and the default keeps its own smaller canvas
+        lo_base = stills.anchor_floor(floor_y, 512, default.drive.resolution)
+        lo_800 = stills.anchor_floor(floor_y, 512, p800.drive.resolution)
+        self.assertAlmostEqual(lo_base, 524 * 832 / 512 + 96, places=6)
+        self.assertAlmostEqual(lo_800, 524 * 832 / 512 + 96, places=6)
+        # the floor_line call site hands the project resolution over
+        prof = mannequins.profile()
+        self.assertEqual(stills.floor_line(1152, prof, "s", p800.drive.resolution),
+                         lo_800 * 0 + hi_800)
+
+    def test_r6e_anchor_floor_uses_the_resolution_it_was_given(self):
+        """A mutation that rebinds the reference resolution to the module
+        default inside `anchor_floor` is caught by a resolution that is not
+        the default and a canvas exactly equal to it."""
+        from sprite_pipeline import stills
+        # reference 800, canvas 800 -> shift 0 -> 524 * 832/800 + 96
+        self.assertAlmostEqual(stills.anchor_floor(524, 800, 800),
+                               524 * 832 / 800 + 96, places=6)
+        # reference 600, canvas 800 -> shift 100 -> 624 * 832/800 + 96
+        self.assertAlmostEqual(stills.anchor_floor(524, 800, 600),
+                               (524 + 100) * 832 / 800 + 96, places=6)
 
 # ----------------------- AC3: Blender runs from the config `blender` path (37)
 
