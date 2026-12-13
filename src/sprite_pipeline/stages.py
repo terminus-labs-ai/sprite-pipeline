@@ -375,9 +375,9 @@ class StageCtx:
             pose_strength = vals.pop("pose_strength", p.pose_strength)
             # sprite-pipeline-66: the comfy CLI's own default is the project
             # default (POSE_STRENGTH_DEFAULT), so the flag rides whenever the
-            # effective value is any other one — the example project's 0.85
-            # reaches comfy explicitly, and the CLI's 704/704 canvas defaults
-            # are gone (the stage always passes --w/--h)
+            # effective value is any other one — the example project's
+            # animate pose_strength reaches comfy explicitly, and the CLI
+            # carries no canvas default (the stage always passes --w/--h)
             carry_pose_strength = pose_strength != project.POSE_STRENGTH_DEFAULT
             # per-animation workflow override (FR 3): anim.workflow replaces
             # p.workflows["animate"] for that animation; both are absolute,
@@ -400,7 +400,7 @@ class StageCtx:
             # sprite-pipeline-66: the comfy CLI carries no canvas default —
             # the stage always passes the project's (the auto canvas, else
             # the frame-size square); `--pose-strength` rides on a project
-            # override and the project default is the CLI's own default
+            # override; the project default is the CLI's own default
             argv = [sys.executable, "-m", "sprite_pipeline.comfy", "animate",
                     "--workflow", str(wf),
                     "--ref", ref, "--video",

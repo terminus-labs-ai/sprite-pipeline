@@ -18,13 +18,12 @@ export: godot
 #   aspect        auto canvas: [w, h] the canvas is never narrower than
 #   resolution    drive camera resolution in px (the profiles' reference res)
 #   ortho_scale   drive camera ortho scale at frame_size px
-drive: {background: [30, 202, 24], render_size: 1152, scale: 0.605, margin: 1.3, aspect: [16, 9]}
-# ...and each at its default: resolution: 704, ortho_scale: 3.0 — listed in
-# the comment (the literal), not the flow block, so the example keeps
-# hashing the drive key its caches were made with
-# drive resolution/ortho_scale: resolution 704 (the profiles' reference
-# resolution; the drive plan's res=), ortho_scale 3.0 (camera ortho scale at
-# frame_size; the plan's ortho=). Both enter the drive cache key.
+drive: {background: [30, 202, 24], render_size: 1152, scale: 0.605, margin: 1.3, aspect: [16, 9], resolution: 704, ortho_scale: 3.0}
+# `resolution` and `ortho_scale` ride in the block above at their defaults:
+# 704 is the drive camera resolution in px (the resolution the packaged
+# mannequin profiles are measured at; the drive plan's `res=`) and 3.0 the
+# camera's ortho scale at `frame_size` (the plan's `ortho=`). Both enter the
+# drive cache key, so changing either renders the drives again.
 # reference: height_ratio is the placed reference's body height over the
 # scaled mannequin's first-frame body height (default 1.07)
 reference: {height_ratio: 1.07}

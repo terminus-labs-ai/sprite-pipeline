@@ -289,9 +289,10 @@ def build_parser():
     n.add_argument("--prompt", required=True)
     n.add_argument("--pose-prompt", default="")
     n.add_argument("--negative", default="")
-    # sprite-pipeline-66: no canvas default — `stages.plan_pair` always
-    # passes the project's `--w`/`--h`; a manual call without them posts
-    # null and ComfyUI's own node value applies
+    # sprite-pipeline-66: no canvas literal lives here any more — `stages`
+    # always passes the project's canvas (the auto canvas, else
+    # sprite.frame_size). A manual call without the flags keeps None, which
+    # leaves the workflow's own node values untouched
     n.add_argument("--w", type=int, default=None)
     n.add_argument("--h", type=int, default=None)
     n.add_argument("--length", type=int, required=True)
