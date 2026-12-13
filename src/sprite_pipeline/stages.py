@@ -326,18 +326,18 @@ class StageCtx:
             if anim.arm_drop:
                 # the A-pose drop rides only with the mannequin render (amendment 13)
                 argv += ["--arm-drop", str(anim.arm_drop)]
-            # FR 2: render_size widens the camera by the same ratio, so the
-            # mannequin keeps the frame-size pixel scale and no limb clips.
-            # sprite-pipeline-66: ortho= is the project's drive.ortho_scale
-            # widened by the same render/frame ratio (the old `DRIVE_ORTHO`
-            # literal, now a project key; at its default 3.0 the argv is
-            # byte-for-byte the old one). res= stays the render_size pair:
-            # the plan always names it, so render_drive's 576/704 fallbacks
-            # remain a script-run default `go` never reaches, and the
-            # drive_key's render_size slot re-renders on a change.
+            # sprite-pipeline-66: res= is the project's drive.resolution and
+            # ortho= the project's drive.ortho_scale widened by the
+            # render/frame ratio (the death-repro FR 2 rule: the camera
+            # widens with render_size so the mannequin keeps the frame-size
+            # pixel scale). rw=/rh= carry the render_size pair for the
+            # script's render extent; the plan always names all four, so
+            # render_drive's RW/RH env and 576/704 fallbacks are a
+            # manual-run default `go` never reaches.
             size = p.drive.render_size
-            argv += [f"res={size}",
-                     f"ortho={p.drive.ortho_scale * size / p.sprite.frame_size:.6f}"]
+            argv += [f"res={p.drive.resolution}",
+                     f"ortho={p.drive.ortho_scale * size / p.sprite.frame_size:.6f}",
+                     f"rw={size}", f"rh={size}"]
             # FR 4: the canvas is the union over every generated direction of
             # the animation, so a direction whose frames are not rendered yet
             # is rendered here too (same camera, its own facing)

@@ -244,6 +244,15 @@ class Project:
         The key hashes the GLB bytes and never names the file path, so copying
         the GLB elsewhere leaves the cached drive valid. elev is DRIVE_ELEV,
         the value in the current motion library.
+
+        sprite-pipeline-66: drive.resolution and drive.ortho_scale change the
+        render, so they enter the key (the contract's fold): the resolution
+        slot carries `drive.resolution * render_size` and the ortho slot the
+        camera's ortho at frame_size. At the defaults (704, 3.0) the two
+        slots are new hashes for every existing cache — the same
+        invalidate-on-schema-change every drive-key edit has always had
+        (amendment 13, death-repro FR 4) — and setting either key moves the
+        hash again.
         """
         payload = json.dumps(
             {"glb": hashlib.sha256(glb_bytes).hexdigest(), "action": anim.action,
@@ -251,6 +260,8 @@ class Project:
              "head_lift": anim.head_lift, "rig": {"neck": self.rig["neck"], "head": self.rig["head"]},
              "elev": DRIVE_ELEV, "frame_size": self.sprite.frame_size,
              "background": list(self.drive.background), "render_size": self.drive.render_size,
+             "resolution": self.drive.resolution * self.drive.render_size,
+             "ortho_scale": self.drive.ortho_scale * self.drive.render_size / self.sprite.frame_size,
              "drive_scale": self.drive_scale(anim),
              "margin": self.drive.margin, "aspect": list(self.drive.aspect),
              "directions": list(anim.directions),
