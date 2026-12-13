@@ -104,8 +104,13 @@ class TestAC2RenderSizeAndScale(Case):
         p = self.load()
         self.assertEqual(p.sprite.frame_size, 704)
         argv = self.drive_steps(p)[0][0]
-        self.assertIn("res=1152", argv)
+        # sprite-pipeline-66: the drive argv names the camera and the extent
+        # separately — res= is the project's drive.resolution, ortho= its
+        # ortho_scale widened to render_size, rw=/rh= the render_size pair
+        self.assertIn("res=704", argv)
         self.assertIn("ortho=4.909091", argv)
+        self.assertIn("rw=1152", argv)
+        self.assertIn("rh=1152", argv)
         src = (Path(stages.__file__).parent / "render_drive.py").read_text()
         self.assertIn("film_transparent = True", src)
         self.assertNotIn("film_transparent = False", src)
@@ -116,7 +121,11 @@ class TestAC2RenderSizeAndScale(Case):
         _with_drive(self.path, "{render_size: 1408}")
         p = self.load()
         argv = self.drive_steps(p)[0][0]
-        self.assertIn("res=1408", argv)
+        # sprite-pipeline-66: render_size rides as the rw=/rh= extent, while
+        # res= (the camera resolution) keeps the project's own value
+        self.assertIn("rw=1408", argv)
+        self.assertIn("rh=1408", argv)
+        self.assertIn("res=704", argv)
         self.assertIn("ortho=6.000000", argv)
         self.assertNotEqual(p.drive_key(p.animation("punch"), b"x"), k0)
 

@@ -42,10 +42,19 @@ PRONOUNS = set(DEFAULT_WHO)
 # the scale applied to the rendered frames when an animation sets no
 # `drive_scale`, and the auto canvas's margin and aspect (FR 4)
 DRIVE_DEFAULTS = {"background": [30, 202, 24], "render_size": 1152, "scale": 0.605,
-                  "margin": 1.3, "aspect": [16, 9]}
+                  "margin": 1.3, "aspect": [16, 9], "resolution": 704, "ortho_scale": 3.0}
 # the `reference:` block defaults (spec FR 8): the placed reference's body
 # height over the scaled mannequin's f0 body height
 REFERENCE_DEFAULTS = {"height_ratio": 1.07}
+# sprite-pipeline-66: the review stop's advisory size band — a ratio outside
+# it prints CHECK; the standing rule (FR 6) fractions — the minimum body
+# height fraction of the image and the lower band the feet line must sit in;
+# and the gif fps a pixelize run names the output clip at. The one
+# definition of each; `project.py` defaults, everything else reads the
+# project.
+SIZE_CHECK_DEFAULTS = {"low": 0.85, "high": 1.15}
+METRICS_DEFAULTS = {"min_height_fraction": 0.20, "lower_band_fraction": 0.20}
+PIXELIZE_DEFAULTS = {"fps": 16}
 # the `animate:` block keys (spec FR 12, 13): each fills the animate
 # workflow's `sp:<key>` slot only when set; an unset key leaves the
 # workflow's own input as it is; only ANIMATE_DEFAULTS keys have a default
@@ -57,6 +66,19 @@ ANIMATE_KEYS = ("unet", "lora", "lora_strength", "sampler", "scheduler", "steps"
 ANIMATE_DEFAULTS = {"negative": "camera movement, zoom in, zoom out, pan, tilt, tracking shot, cropped limbs"}
 # FR 11: whether the animate prompt carries the view's facing line
 FACING_LINE_DEFAULT = True
+# sprite-pipeline-66: the project default for `pose_strength` (the top-level
+# key, `animate.pose_strength` and the comfy CLI default all fall back here)
+POSE_STRENGTH_DEFAULT = 1.0
+# sprite-pipeline-66: the remaining project defaults named so a caller builds
+# a stand-in project from the definitions instead of re-literalising them
+# (the mannequin render's stand-in, `cli.render_mannequin`). `sprite:` itself
+# names no defaults — every one of its keys is required — so these record the
+# example project's documented values, not a loader fallback.
+SPRITE_SCALE_DEFAULT = 0.2023
+SPRITE_COLORS_DEFAULT = 40
+SPRITE_ACCENT_BOOST_DEFAULT = 3
+SPRITE_FPS_DEFAULT = 30
+SEED_DEFAULT = 0
 
 
 class ProjectError(ValueError):
@@ -84,11 +106,35 @@ class Drive:
     scale: float
     margin: float = DRIVE_DEFAULTS["margin"]
     aspect: tuple = tuple(DRIVE_DEFAULTS["aspect"])
+    # sprite-pipeline-66: the camera's base resolution and ortho scale (the
+    # one definition of each; the drive plan carries them as res=/ortho=)
+    resolution: int = DRIVE_DEFAULTS["resolution"]
+    ortho_scale: float = DRIVE_DEFAULTS["ortho_scale"]
 
 
 @dataclass
 class Reference:
     height_ratio: float = REFERENCE_DEFAULTS["height_ratio"]
+
+
+@dataclass
+class SizeCheck:
+    """The review stop's advisory size band (FR 8, amendment 3)."""
+    low: float = SIZE_CHECK_DEFAULTS["low"]
+    high: float = SIZE_CHECK_DEFAULTS["high"]
+
+
+@dataclass
+class MetricsCfg:
+    """The standing-figure rule's fractions (FR 6)."""
+    min_height_fraction: float = METRICS_DEFAULTS["min_height_fraction"]
+    lower_band_fraction: float = METRICS_DEFAULTS["lower_band_fraction"]
+
+
+@dataclass
+class PixelizeCfg:
+    """The pixelize stage's clip fps (the gif frame rate)."""
+    fps: int = PIXELIZE_DEFAULTS["fps"]
 
 
 @dataclass
@@ -159,6 +205,11 @@ class Project:
                                                        DRIVE_DEFAULTS["render_size"],
                                                        DRIVE_DEFAULTS["scale"]))
     reference: Reference = field(default_factory=Reference)
+    # sprite-pipeline-66: the size band, the standing-rule fractions and the
+    # pixelize fps, each loaded from its block or left at the defaults above
+    size_check: SizeCheck = field(default_factory=SizeCheck)
+    metrics: MetricsCfg = field(default_factory=MetricsCfg)
+    pixelize: PixelizeCfg = field(default_factory=PixelizeCfg)
     # FR 13: the project `animate:` block without seed and pose_strength,
     # which are folded into `seed` and `pose_strength` (Interfaces)
     animate: dict = field(default_factory=dict)
@@ -203,6 +254,15 @@ class Project:
         The key hashes the GLB bytes and never names the file path, so copying
         the GLB elsewhere leaves the cached drive valid. elev is DRIVE_ELEV,
         the value in the current motion library.
+
+        sprite-pipeline-66: drive.resolution and drive.ortho_scale change the
+        render, so they enter the key (the contract's fold): the resolution
+        slot carries `drive.resolution * render_size` and the ortho slot the
+        camera's ortho at frame_size. At the defaults (704, 3.0) the two
+        slots are new hashes for every existing cache — the same
+        invalidate-on-schema-change every drive-key edit has always had
+        (amendment 13, death-repro FR 4) — and setting either key moves the
+        hash again.
         """
         payload = json.dumps(
             {"glb": hashlib.sha256(glb_bytes).hexdigest(), "action": anim.action,
@@ -210,6 +270,8 @@ class Project:
              "head_lift": anim.head_lift, "rig": {"neck": self.rig["neck"], "head": self.rig["head"]},
              "elev": DRIVE_ELEV, "frame_size": self.sprite.frame_size,
              "background": list(self.drive.background), "render_size": self.drive.render_size,
+             "resolution": self.drive.resolution * self.drive.render_size,
+             "ortho_scale": self.drive.ortho_scale * self.drive.render_size / self.sprite.frame_size,
              "drive_scale": self.drive_scale(anim),
              "margin": self.drive.margin, "aspect": list(self.drive.aspect),
              "directions": list(anim.directions),
@@ -280,10 +342,15 @@ def _load_drive(name, d):
     if (not isinstance(aspect, list) or len(aspect) != 2
             or not all(isinstance(c, int) and not isinstance(c, bool) and c > 0 for c in aspect)):
         raise ProjectError(f"{name}: drive.aspect: {aspect!r} is not [w, h] with positive integers")
+    resolution = block.get("resolution", DRIVE_DEFAULTS["resolution"])
+    if not isinstance(resolution, int) or isinstance(resolution, bool) or resolution <= 0:
+        raise ProjectError(f"{name}: drive.resolution: {resolution!r} is not a positive integer")
     return Drive(background=tuple(bg), render_size=size,
                  scale=_positive(name, "drive.scale", block.get("scale", DRIVE_DEFAULTS["scale"])),
                  margin=_positive(name, "drive.margin", block.get("margin", DRIVE_DEFAULTS["margin"])),
-                 aspect=tuple(aspect))
+                 aspect=tuple(aspect), resolution=resolution,
+                 ortho_scale=_positive(name, "drive.ortho_scale",
+                                       block.get("ortho_scale", DRIVE_DEFAULTS["ortho_scale"])))
 
 
 def _load_animate(name, block, where):
@@ -305,6 +372,45 @@ def _load_reference(name, d):
         raise ProjectError(f"{name}: reference: must be a mapping")
     return Reference(height_ratio=_positive(name, "reference.height_ratio",
                                             block.get("height_ratio", REFERENCE_DEFAULTS["height_ratio"])))
+
+
+def _load_size_check(name, d):
+    """The `size_check:` block (sprite-pipeline-66), each missing key at its
+    SIZE_CHECK_DEFAULTS value: the review stop's advisory band."""
+    block = d.get("size_check") or {}
+    if not isinstance(block, dict):
+        raise ProjectError(f"{name}: size_check: must be a mapping")
+    return SizeCheck(low=_positive(name, "size_check.low",
+                                   block.get("low", SIZE_CHECK_DEFAULTS["low"])),
+                     high=_positive(name, "size_check.high",
+                                    block.get("high", SIZE_CHECK_DEFAULTS["high"])))
+
+
+def _load_metrics(name, d):
+    """The `metrics:` block (sprite-pipeline-66), each missing key at its
+    METRICS_DEFAULTS value: the standing rule's two fractions (FR 6)."""
+    block = d.get("metrics") or {}
+    if not isinstance(block, dict):
+        raise ProjectError(f"{name}: metrics: must be a mapping")
+    return MetricsCfg(
+        min_height_fraction=_positive(name, "metrics.min_height_fraction",
+                                      block.get("min_height_fraction",
+                                                METRICS_DEFAULTS["min_height_fraction"])),
+        lower_band_fraction=_positive(name, "metrics.lower_band_fraction",
+                                      block.get("lower_band_fraction",
+                                                METRICS_DEFAULTS["lower_band_fraction"])))
+
+
+def _load_pixelize(name, d):
+    """The `pixelize:` block (sprite-pipeline-66): the gif fps the pixelize
+    stage names its clips at; the missing key takes PIXELIZE_DEFAULTS."""
+    block = d.get("pixelize") or {}
+    if not isinstance(block, dict):
+        raise ProjectError(f"{name}: pixelize: must be a mapping")
+    fps = block.get("fps", PIXELIZE_DEFAULTS["fps"])
+    if isinstance(fps, bool) or not isinstance(fps, int) or fps <= 0:
+        raise ProjectError(f"{name}: pixelize.fps: {fps!r} is not a positive integer")
+    return PixelizeCfg(fps=fps)
 
 
 def _load_height_scale(name, i, c):
@@ -395,7 +501,7 @@ def load_project(path, views_dir=VIEWS_DIR, profiles=None):
         if k in d and k in animate:
             raise ProjectError(f"{path.name}: {k} and animate.{k} are both set; keep one")
     seed = int(animate.pop("seed", d.get("seed", 0)))
-    pose_strength = float(animate.pop("pose_strength", d.get("pose_strength", 1.0)))
+    pose_strength = float(animate.pop("pose_strength", d.get("pose_strength", POSE_STRENGTH_DEFAULT)))
     output = Path(d.get("output") or "out")
     rig = d.get("rig") or {}
     rig = {"neck": rig.get("neck") or "DEF-neck", "head": rig.get("head") or "DEF-head"}
@@ -415,7 +521,10 @@ def load_project(path, views_dir=VIEWS_DIR, profiles=None):
                    sprite=sprite, naming=naming, export=export, seed=seed,
                    pose_strength=pose_strength, output=output, rig=rig, workflows=workflows,
                    characters=[], animations=[], drive=_load_drive(path.name, d), profiles=profiles,
-                   reference=_load_reference(path.name, d), animate=animate)
+                   reference=_load_reference(path.name, d), animate=animate,
+                   size_check=_load_size_check(path.name, d),
+                   metrics=_load_metrics(path.name, d),
+                   pixelize=_load_pixelize(path.name, d))
 
     # the view's camera-facing directions (FR 2): the preset's face_dirs
     # intersected with directions.generate, in generate order; a preset

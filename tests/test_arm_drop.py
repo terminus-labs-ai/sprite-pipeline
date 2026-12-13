@@ -123,7 +123,8 @@ class TestMannequinPlan(unittest.TestCase):
         # the pitch rides, and the drop follows it
         self.assertEqual(rest[8:], ["25", "--neck", "DEF-neck",
                                     "--head", "DEF-head", "--arm-drop", "45",
-                                    "res=1152", "ortho=4.909091"])
+                                    "res=704", "ortho=4.909091",
+                                    "rw=1152", "rh=1152"])
         self.assertTrue(Path(shot).is_file())
 
     def test_r2_drive_key_differs_with_the_drop(self):
@@ -132,10 +133,12 @@ class TestMannequinPlan(unittest.TestCase):
         without = proj.drive_key(
             dataclasses.replace(anim, arm_drop=0), glb_bytes)
         self.assertNotEqual(with_drop, without)
-        # the key without the drop is the pre-amendment-13 key, computed
-        # independently over the pre-amendment-13 payload (a drop-only
-        # change to the payload cannot reproduce it)
-        self.assertEqual(without, "aed88cd035dab391")
+        # the key without the drop is the pre-amendment-13 payload's key;
+        # sprite-pipeline-66 added the drive resolution and ortho_scale
+        # members to that payload (schema-change retarget, the precedent of
+        # amendment 13), so the pinned value is the one of the schema
+        # without `arm_drop` — a drop-only change still moves the hash
+        self.assertEqual(without, "0d0181e3b705598a")
 
     def test_r3_animation_plans_carry_no_arm_drop(self):
         with tempfile.TemporaryDirectory() as t:
@@ -174,6 +177,10 @@ class TestMannequinPlan(unittest.TestCase):
                      "frame_size": p.sprite.frame_size,
                      "background": list(p.drive.background),
                      "render_size": p.drive.render_size,
+                     # sprite-pipeline-66: the drive camera's own members
+                     "resolution": p.drive.resolution * p.drive.render_size,
+                     "ortho_scale": (p.drive.ortho_scale * p.drive.render_size
+                                     / p.sprite.frame_size),
                      "drive_scale": p.drive_scale(anim),
                      # death-repro FR 4: the auto canvas's inputs
                      "margin": 1.3, "aspect": [16, 9],
@@ -182,13 +189,17 @@ class TestMannequinPlan(unittest.TestCase):
                 return hashlib.sha256(payload.encode()).hexdigest()[:16]
 
             pinned = {  # Project.drive_key per animation with the death-repro drive and canvas values
-                "run": "5a151461d48db9b8", "punch": "36f3951e9daa8226",
-                "idle": "e714381b915861b9", "walk": "24080037937a1790",
-                "sneak": "9a2b0c0e9226f25d", "crouch_idle": "aecf7bd49b03076a",
-                "hack": "66610f0437096705", "interact": "69ef6921df7bf8a1",
-                "jab": "178f1683d0c8dd7b", "pistol_shoot": "e52c97ea3d1c84cb",
-                "hit": "797f9bd98f427199", "death": "0da631f08769fd20",
-                "roll": "1214ea51bf6f15a7",
+                # sprite-pipeline-66 (amendment, ruling a): the payload gained
+                # the drive `resolution` and `ortho_scale` members, so the
+                # keys moved — retargeted for the schema change exactly as
+                # amendment 13's payload edit retargeted them before.
+                "run": "3fcf86e494419e7f", "punch": "cee570421891562a",
+                "idle": "3d2ffb5147cf3eeb", "walk": "8cd1dcc1e9d97b36",
+                "sneak": "e9d3526509d0a346", "crouch_idle": "38fe29bad17b1572",
+                "hack": "aea69dd520a7084a", "interact": "1823d07fa0c31ddb",
+                "jab": "67704048249210b4", "pistol_shoot": "b45d710d1a99fa54",
+                "hit": "adc4d9bf9b4eb93e", "death": "63080598d4eb29c4",
+                "roll": "3b7c8ea29115ac20",
             }
             self.assertEqual(set(pinned), {a.name for a in proj.animations})
             for anim in proj.animations:

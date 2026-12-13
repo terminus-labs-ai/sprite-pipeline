@@ -3,6 +3,13 @@ import argparse, glob
 from pathlib import Path
 from PIL import Image
 
+# sprite-pipeline-66: the gif fps default is the project key `pixelize.fps`;
+# this CLI falls back to the same value and `go` always passes the project's.
+# pixelize is importable standalone (it parses argv on import), so the
+# default is the literal pair whose one project definition is
+# project.PIXELIZE_DEFAULTS — not an import of the project model.
+PIXELIZE_FPS_DEFAULT = 16
+
 ap = argparse.ArgumentParser()
 ap.add_argument("--set", action="append", required=True, help="name=dir[:i,j,k]  (optional frame indexes)")
 ap.add_argument("--ref", help="master frame (same resolution as the clips' keyed frames)")
@@ -10,7 +17,7 @@ ap.add_argument("--height", type=int, default=128, help="figure height in game p
 ap.add_argument("--colors", type=int, default=32)
 ap.add_argument("--out", required=True)
 ap.add_argument("--view", type=int, default=3)
-ap.add_argument("--fps", type=int, default=16)
+ap.add_argument("--fps", type=int, default=PIXELIZE_FPS_DEFAULT)
 ap.add_argument("--scale", type=float, help="fixed source-to-game pixel ratio for every set (overrides --height)")
 ap.add_argument("--set-scale", action="append", default=[], help="name=scale: that set's source-to-game pixel ratio (overrides --scale)")
 ap.add_argument("--accent-boost", type=int, default=0, help="repeat saturated, bright pixels N times when building the palette")
