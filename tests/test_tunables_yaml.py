@@ -657,16 +657,49 @@ class TestAC2R1NoTunableLiterals(unittest.TestCase):
         return hits
 
     @staticmethod
-    def in_comment_or_docstring(rel, lineno):
+    def _token_kind(text, lineno, token):
+        """`"numeric"` when a non-string Constant on `lineno` spells this
+        enumerated token (`default=16`, `reference_res=704`), `"str"` when
+        only a string Constant carries it (help or description text, a
+        slice written inside an f-string). An int Constant never spells a
+        float tunable and a float Constant never spells a pixel/fps int, so
+        the two cannot cover for each other."""
+        import ast
+        want_float = "." in token
+        for c in ast.walk(ast.parse(text)):
+            if not isinstance(c, ast.Constant) or c.lineno != lineno:
+                continue
+            v = c.value
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                continue
+            if want_float:
+                if isinstance(v, float) and repr(v) == token:
+                    return "numeric"
+            elif isinstance(v, int) and repr(v) == token:
+                return "numeric"
+        return "str"
+
+    @staticmethod
+    def in_comment_or_docstring(rel, lineno, token=None):
         """True when the line is a `#` comment, sits inside a docstring, or
-        sits inside a multi-line call's argument list (argparse `help=` and
-        the like), where a number is only part of a description string."""
+        sits inside a multi-line call and the literal there is a string
+        (argparse `help=` and the like). The blanket call-span exemption is
+        gone: inside a multi-line call only a `str` constant is exempt, so a
+        numeric literal is live — a keyword `default=` inside a multi-line
+        `add_argument` defaults something, and so does a parameter default
+        in a multi-line `def` signature (never covered: a `def` is no
+        `ast.Call`)."""
         import ast
         text = (ROOT / rel).read_text()
         line = text.splitlines()[lineno - 1]
         if line.strip().startswith("#"):
             return True
         tree = ast.parse(text)
+        # a numeric literal inside a multi-line call is live and falls
+        # through to the declared-places list; only a literal that only a
+        # string Constant carries keeps the call-span exemption
+        spans_calls = token is None or \
+            TestAC2R1NoTunableLiterals._token_kind(text, lineno, token) != "numeric"
         for n in ast.walk(tree):
             if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef,
                               ast.AsyncFunctionDef)):
@@ -676,11 +709,11 @@ class TestAC2R1NoTunableLiterals(unittest.TestCase):
                         isinstance(body[0].value.value, str):
                     if body[0].lineno <= lineno <= body[0].end_lineno:
                         return True
-            if isinstance(n, ast.Call) and n.lineno != n.end_lineno and \
+            if spans_calls and \
+                    isinstance(n, ast.Call) and n.lineno != n.end_lineno and \
                     n.lineno <= lineno <= n.end_lineno:
-                # inside a call spread over several lines: the literal can
-                # only be an argument value or part of one; the live-default
-                # rule is checked statement-by-statement in r1c
+                # inside a call spread over several lines: this literal is
+                # only part of a description string
                 return True
         return False
 
@@ -701,7 +734,7 @@ class TestAC2R1NoTunableLiterals(unittest.TestCase):
         for token, rel, lineno, line in self.scan():
             if rel in self.DECLARED:
                 continue  # the project defaults and the drive script's pair
-            if self.in_comment_or_docstring(rel, lineno):
+            if self.in_comment_or_docstring(rel, lineno, token):
                 continue  # describes, defaults nothing
             if self.declared_nontunable(line):
                 continue
@@ -774,12 +807,72 @@ class TestAC2R1NoTunableLiterals(unittest.TestCase):
                 if token == "1.0" and isinstance(v.value, int):
                     continue
                 line = lines[v.lineno - 1]
-                if self.in_comment_or_docstring(rel, v.lineno) or \
-                        self.declared_nontunable(line):
+                token_kind = self._token_kind(path.read_text(), v.lineno, token)
+                if token_kind != "numeric" and (
+                        self.in_comment_or_docstring(rel, v.lineno, token) or
+                        self.declared_nontunable(line)):
                     continue
                 unexplained.append((token, rel, v.lineno, line.strip()))
         self.assertEqual(unexplained, [],
                          "a live default carries a moved tunable literal")
+
+    def test_r1b2_call_span_exempts_only_string_literals(self):
+        """Guard the guard, in both directions. A synthetic module holds one
+        enumerated literal per shape: a `help=` string in a multi-line call
+        (exempt), a docstring and a `#` comment (exempt), a keyword
+        `default=16` inside a multi-line `add_argument` (live — the AC2
+        shape), and a `reference_res=704` parameter default in a multi-line
+        `def` signature (live — the AC1 shape). A live numeric under a
+        multi-line call is no longer excused; the string forms still are."""
+        import tempfile
+        synthetic = (
+            "import argparse\n"
+            "ap = argparse.ArgumentParser()\n"
+            "ap.add_argument(\"--fictional\", help=\"tuned 16 at 704 px, \",\n"
+            "                metavar=\"N\", note=\"3.0 scale\")\n"
+            "ap.add_argument(\"--fps\", type=int,\n"
+            "                default=16)\n"
+            "def floor_for_canvas(floor_y, canvas,\n"
+            "    reference_res=704):\n"
+            "    \"\"\"Docs say 16, 704 and 3.0.\"\"\"\n"
+            "    # a band of 0.85 or 1.15 at 576 px\n"
+            "    return 0.85  # band\n"
+        )
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            (root / "src").mkdir()
+            (root / "src" / "syn.py").write_text(synthetic)
+            # point the guard's ROOT at the synthetic tree for this test and
+            # put it back afterwards
+            old = sys.modules[__name__].ROOT
+            sys.modules[__name__].ROOT = root
+            self.addCleanup(setattr, sys.modules[__name__], "ROOT", old)
+            live, excused = [], []
+            # the same whole-number token regex the AC2 scan uses
+            pattern = re.compile(r"[0-9]+\.[0-9]+|(?<![\w.])\d+(?![\w.])")
+            for i, line in enumerate(synthetic.splitlines(), 1):
+                for tok in {t for t in pattern.findall(line)
+                            if t in self.LITERALS}:
+                    target = live if self.in_comment_or_docstring(
+                        "src/syn.py", i, tok) is False else excused
+                    target.append((tok, i))
+            # live: the two shapes this hardening is about — the keyword
+            # `default=` under a multi-line call (AC2) and the parameter
+            # default in a multi-line `def` signature (AC1) — plus the plain
+            # numeric statement; nothing else
+            self.assertEqual(live, [("16", 6), ("704", 8), ("0.85", 11)],
+                             "a numeric literal under a multi-line call or "
+                             "def signature must be live")
+            # excused: the help/description strings (line 3 carries 16 and
+            # 704, line 4 carries 3.0), the docstring (line 9, all three)
+            # and the `#` comment line (line 10, all three)
+            self.assertEqual(sorted(set(excused)),
+                             sorted(set([("16", 3), ("704", 3), ("3.0", 4),
+                                         ("16", 9), ("704", 9), ("3.0", 9),
+                                         ("0.85", 10), ("1.15", 10),
+                                         ("576", 10)])),
+                             "help/description strings, docstrings and "
+                             "comments stay exempt")
 
     def test_r6d_the_drive_resolution_reaches_the_floor_rule(self):
         """FR 14's drive rule shifts a profile floor by
