@@ -321,3 +321,65 @@ class TestReanchorCallSiteThreadsTheResolution(ThreadingFixture):
         for d in DIRS:
             self.assertGreater(rule_floor_y(FLOOR_Y[d], 704),
                                rule_floor_y(FLOOR_Y[d], RESOLUTION))
+
+
+class TestAnchorCallSiteThreadsTheResolution(ThreadingFixture):
+    """cli.py:296 — the prepare step of `run_stills`, `stills.anchor(cs.still,
+    anchored, p.sprite.frame_size, profile, "s", p.drive.resolution,
+    p.metrics.min_height_fraction, p.metrics.lower_band_fraction)`.
+
+    The third site threading `p.drive.resolution` (sprite-pipeline-81). Unlike
+    `guide` and `reanchor`, `anchor` takes the project's two standing
+    fractions after `reference_res`, so deleting the resolution argument
+    shifts those into `reference_res` and restores the 704 default; the
+    anchored still lands on the floor line of 704 rather than the project's.
+    The site runs in run 1 of `run_stills`, where `master/still.png` is
+    absent and is created from `base/stills/courier.png`."""
+
+    def anchor_expected(self, reference_res):
+        """The anchored still at `reference_res`: the very same caller on the
+        very same source still the run anchors (`base/stills/courier.png`),
+        with the standing fractions production passes, taken from the loaded
+        project."""
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        src = self.base / "stills" / "courier.png"
+        dst = Path(work.name) / f"anchor-s-{reference_res}.png"
+        stills.anchor(src, dst, FRAME_SIZE, self.profile, "s", reference_res,
+                      self.proj.metrics.min_height_fraction,
+                      self.proj.metrics.lower_band_fraction)
+        return dst
+
+    def test_r3_the_anchored_still_is_placed_at_the_project_resolution(self):
+        """AC1: `master/still.png` is byte-for-byte the direct `stills.anchor`
+        placement of the run's own source still at reference_res 800 — and the
+        placement of that still at the 704 default the call site falls back to
+        is a different image, so the pin can only be satisfied by the threaded
+        value."""
+        self.run_stills()
+        anchored = self.master / "still.png"
+        self.assertTrue(anchored.is_file(), anchored)
+        self.assertEqual(self._pixels(anchored),
+                         self._pixels(self.anchor_expected(RESOLUTION)),
+                         "still.png is not stills.anchor placed at reference_res "
+                         f"{RESOLUTION}")
+        self.assertNotEqual(self._pixels(anchored),
+                            self._pixels(self.anchor_expected(704)),
+                            "GUARD: stills.anchor places the same still at "
+                            f"{RESOLUTION} and at 704, so this pin cannot see the "
+                            "threading")
+
+    def test_r3b_the_anchored_feet_land_on_the_project_floor_line(self):
+        """AC2: the run's anchored still has its feet on the rule's floor line
+        at the project's 800 (the row written from the rule, as test_r1c
+        does); the rule's row at the 704 default is elsewhere, and the
+        measured figure is not the image that placement writes."""
+        self.run_stills()
+        anchored = self.master / "still.png"
+        self.assertAlmostEqual(metrics.measure(anchored)["floor_y"],
+                               rule_floor_y(FLOOR_Y["s"], RESOLUTION), delta=1.0)
+        self.assertNotAlmostEqual(rule_floor_y(FLOOR_Y["s"], 704),
+                                  rule_floor_y(FLOOR_Y["s"], RESOLUTION),
+                                  delta=1.0)
+        self.assertNotEqual(self._pixels(anchored),
+                            self._pixels(self.anchor_expected(704)))
